@@ -181,3 +181,17 @@ def render_hint(hint: str, style: BoardStyle) -> BytesIO:
         y = style.padding[1]
         board.paste(_draw_block(color, letter, font, style), (x, y))
     return save_png(board)
+
+
+def render_board_image(game: Wordle | Absurdle, is_daily: bool) -> BytesIO:
+    """按每日/默认模式选样式，渲染完整棋盘（Wordle / Absurdle 共用）。"""
+    style = DAILY_STYLE if is_daily else DEFAULT_STYLE
+    if isinstance(game, Absurdle):
+        return render_absurdle_board(game, style)
+    return render_wordle_board(game, style)
+
+
+def render_hint_image(hint: str, is_daily: bool) -> BytesIO:
+    """按模式选样式渲染提示行。"""
+    style = DAILY_STYLE if is_daily else DEFAULT_STYLE
+    return render_hint(hint, style)

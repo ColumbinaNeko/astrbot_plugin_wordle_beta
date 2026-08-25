@@ -104,7 +104,16 @@ def _get_dic_list() -> list[str]:
     return [r["dict_name"] for r in rows]
 
 
-dic_list: list[str] = _get_dic_list()
+_dic_list: list[str] | None = None
+
+
+def get_dic_list() -> list[str]:
+    """惰性加载并缓存可用词典名，避免 import 期副作用。"""
+    global _dic_list
+    if _dic_list is None:
+        _dic_list = _get_dic_list()
+    assert _dic_list is not None
+    return _dic_list
 
 
 def legal_word(word: str) -> bool:
@@ -187,3 +196,5 @@ def random_word_all(min_len: int = 3, max_len: int = 8) -> tuple[str, str]:
 def load_font(name: str, size: int) -> ImageFont.FreeTypeFont:
     font_path = fonts_dir / name
     return ImageFont.truetype(str(font_path), size, encoding="utf-8")
+
+

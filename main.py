@@ -14,7 +14,7 @@ from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.star import Context, Star
 
 from .data_source import (
-    dic_list,
+    get_dic_list,
     legal_word,
     meaning_of,
     random_word,
@@ -22,13 +22,7 @@ from .data_source import (
     words_of_length,
 )
 from .engine import Absurdle, GuessResult, Wordle, apply_hint_forced
-from .render import (
-    DAILY_STYLE,
-    DEFAULT_STYLE,
-    render_absurdle_board,
-    render_hint,
-    render_wordle_board,
-)
+from .render import render_board_image, render_hint_image
 from .wordcloud import generate_wordcloud, record_word
 
 
@@ -95,18 +89,29 @@ def _create_image_component(img_data: bytes | BytesIO) -> Comp.Image:
     return Comp.Image.fromBytes(img_data)
 
 
-def _render_board_image(game: Wordle | Absurdle, is_daily: bool):
-    """按模式选样式渲染棋盘（Wordle / Absurdle 共用）。"""
-    style = DAILY_STYLE if is_daily else DEFAULT_STYLE
-    if isinstance(game, Absurdle):
-        return render_absurdle_board(game, style)
-    return render_wordle_board(game, style)
+def _image_reply(event: AstrMessageEvent, img: bytes | BytesIO, text: str = ""):
+    """图片回复：组装 Image 组件 + 可选 Plain 文本，返回待 yield 的结果对象。"""
+    comps: list[Comp.Image | Comp.Plain] = [_create_image_component(img)]
+    if text:
+        comps.append(Comp.Plain(text))
+    return event.chain_result(comps)
 
 
-def _render_hint_image(hint: str, is_daily: bool):
-    """按模式选样式渲染提示行。"""
-    style = DAILY_STYLE if is_daily else DEFAULT_STYLE
-    return render_hint(hint, style)
+async def _render_reply(event, renderer, *args, text: str = ""):
+    """后台线程渲染并组装图片回复，供命令 yield。"""
+    img = await asyncio.to_thread(renderer, *args)
+    return _image_reply(event, img, text)
+
+
+def _parse_length(text: str, max_len: int) -> tuple[int | None, str | None]:
+    """解析 -l 长度参数：返回 (长度, 错误消息)；无 -l 时长度为 None。"""
+    m = re.search(r"-l\s+(\d+)", text, re.I)
+    if not m:
+        return None, None
+    length = int(m.group(1))
+    if not (3 <= length <= max_len):
+        return None, f"单词长度需在 3~{max_len} 之间。"
+    return length, None
 
 
 class WordlePlugin(Star):
@@ -123,7 +128,7 @@ class WordlePlugin(Star):
         self._hint_forced_ratio = cfg.hint_forced_ratio
         self._games: dict[str, GameSession] = {}
         self._daily_used: dict[tuple[str, str], str] = {}
-        logger.info(f"Wordle 插件加载成功，当前挂载词典: {', '.join(dic_list)}")
+        logger.info(f"Wordle 插件加载成功，当前挂载词典: {', '.join(get_dic_list())}")
 
     # ==================== 核心指令集 ====================
 
@@ -144,19 +149,18 @@ class WordlePlugin(Star):
         length = self._default_length
         dictionary = self._default_dict
 
-        if match_l := re.search(r"-l\s+(\d+)", text, re.I):
-            length = int(match_l.group(1))
-            if not (3 <= length <= self._max_length):
-                yield event.plain_result(
-                    f"单词长度需在 3~{self._max_length} 之间。"
-                )
-                return
+        parsed_len, len_err = _parse_length(text, self._max_length)
+        if len_err:
+            yield event.plain_result(len_err)
+            return
+        if parsed_len is not None:
+            length = parsed_len
 
         if match_d := re.search(r"-d\s+([A-Za-z0-9]+)", text, re.I):
             dictionary = match_d.group(1)
-            if dictionary not in dic_list:
+            if dictionary not in get_dic_list():
                 yield event.plain_result(
-                    f"词典「{dictionary}」不可用，当前可用：{', '.join(dic_list)}"
+                    f"词典「{dictionary}」不可用，当前可用：{', '.join(get_dic_list())}"
                 )
                 return
 
@@ -180,16 +184,8 @@ class WordlePlugin(Star):
             umo=event.unified_msg_origin,
         )
 
-        image_comp = _create_image_component(
-            await asyncio.to_thread(_render_board_image, game, False)
-        )
-        yield event.chain_result(
-            [
-                image_comp,
-                Comp.Plain(
-                    "🎯 战局已开！\n/g <单词> 开猜"
-                ),
-            ]
+        yield await _render_reply(
+            event, render_board_image, game, False, text="🎯 战局已开！\n/g <单词> 开猜"
         )
 
     @filter.command("dailyword", alias={"今日词汇", "dw"})
@@ -252,16 +248,8 @@ class WordlePlugin(Star):
             daily_initiator=user_id,
         )
 
-        image_comp = _create_image_component(
-            await asyncio.to_thread(_render_board_image, game, True)
-        )
-        yield event.chain_result(
-            [
-                image_comp,
-                Comp.Plain(
-                    "📅 今日挑战开始！\n/g <单词> 猜词"
-                ),
-            ]
+        yield await _render_reply(
+            event, render_board_image, game, True, text="📅 今日挑战开始！\n/g <单词> 猜词"
         )
 
     @filter.command("absurdle", alias={"wd_a"})
@@ -277,13 +265,12 @@ class WordlePlugin(Star):
         length = self._default_length
         difficulty = "normal"
 
-        if match_l := re.search(r"-l\s+(\d+)", text, re.I):
-            length = int(match_l.group(1))
-            if not (3 <= length <= self._max_length):
-                yield event.plain_result(
-                    f"单词长度需在 3~{self._max_length} 之间。"
-                )
-                return
+        parsed_len, len_err = _parse_length(text, self._max_length)
+        if len_err:
+            yield event.plain_result(len_err)
+            return
+        if parsed_len is not None:
+            length = parsed_len
 
         if match_s := re.search(r"-s\s+([A-Za-z]+)", text, re.I):
             difficulty = match_s.group(1).lower()
@@ -312,18 +299,9 @@ class WordlePlugin(Star):
             umo=event.unified_msg_origin,
         )
 
-        image_comp = _create_image_component(
-            await asyncio.to_thread(_render_board_image, game, False)
-        )
-        yield event.chain_result(
-            [
-                image_comp,
-                Comp.Plain(
-                    f"♾️ Absurdle 对抗式开局！\n"
-                    f"单词候选数：{len(candidates)} \n"
-                    f"/g <单词> 开猜"
-                ),
-            ]
+        yield await _render_reply(
+            event, render_board_image, game, False,
+            text=f"♾️ Absurdle 对抗式开局！\n单词候选数：{len(candidates)} \n/g <单词> 开猜",
         )
 
     @filter.command("guess", alias={"g"})
@@ -369,9 +347,7 @@ class WordlePlugin(Star):
         if not is_daily:
             self._reset_timer(session_id)
 
-        image_comp = _create_image_component(
-            await asyncio.to_thread(_render_board_image, game, is_daily)
-        )
+        img = await asyncio.to_thread(render_board_image, game, is_daily)
 
         if guess_result == GuessResult.WIN:
             if is_daily:
@@ -382,27 +358,19 @@ class WordlePlugin(Star):
             else:
                 await self._stop_game(session_id)
             text = "🎉 卧槽！不愧是你~" if not is_absurdle else "🎉 你逼出了答案！"
-            yield event.chain_result(
-                [image_comp, Comp.Plain(f"{text}\n{game.result}")]
-            )
+            yield _image_reply(event, img, f"{text}\n{game.result}")
         elif guess_result == GuessResult.LOSS:
             if is_daily:
                 self._end_daily_game(session_id, event.get_sender_id())
             else:
                 await self._stop_game(session_id)
-            yield event.chain_result(
-                [image_comp, Comp.Plain(f"❌ 很遗憾，这就是结局.\n{game.result}")]
-            )
+            yield _image_reply(event, img, f"❌ 很遗憾，这就是结局.\n{game.result}")
         elif isinstance(game, Absurdle):
             remaining = len(game.candidates)
-            yield event.chain_result(
-                [image_comp, Comp.Plain(f"✅ 已猜 {len(game.guessed_words)} 次\n候选数： {remaining}")]
-            )
+            yield _image_reply(event, img, f"✅ 已猜 {len(game.guessed_words)} 次\n候选数： {remaining}")
         else:
             remaining = game.rows - len(game.guessed_words)
-            yield event.chain_result(
-                [image_comp, Comp.Plain(f"✅ 还剩 {remaining} 次机会")]
-            )
+            yield _image_reply(event, img, f"✅ 还剩 {remaining} 次机会")
 
     @filter.command("hint")
     async def cmd_hint(self, event: AstrMessageEvent):
@@ -435,19 +403,13 @@ class WordlePlugin(Star):
                 )
             return
 
-        image_comp = _create_image_component(
-            await asyncio.to_thread(_render_hint_image, hint, game_info.is_daily)
-        )
+        img = await asyncio.to_thread(render_hint_image, hint, game_info.is_daily)
         if is_absurdle:
-            yield event.chain_result(
-                [image_comp, Comp.Plain("🔎 公共字母提示")]
-            )
+            yield _image_reply(event, img, "🔎 公共字母提示")
         elif hint_forced:
-            yield event.chain_result(
-                [image_comp, Comp.Plain("🤝 半程援助，加油！")]
-            )
+            yield _image_reply(event, img, "🤝 半程援助，加油！")
         else:
-            yield event.chain_result([image_comp])
+            yield _image_reply(event, img)
 
     @filter.command("stop_game")
     async def cmd_stop(self, event: AstrMessageEvent):
@@ -472,11 +434,10 @@ class WordlePlugin(Star):
 
     @filter.command("wordcloud", alias={"词云", "wc"})
     async def cmd_wordcloud(self, event: AstrMessageEvent):
-        img_bytes = await asyncio.to_thread(
-            generate_wordcloud, self._wordcloud_max_words, event.get_session_id()
+        yield await _render_reply(
+            event, generate_wordcloud, self._wordcloud_max_words,
+            event.get_session_id(), text="☁️ Wordle 词云",
         )
-        img_comp = _create_image_component(img_bytes)
-        yield event.chain_result([img_comp, Comp.Plain("☁️ Wordle 词云")])
 
     # ==================== 内部辅助方法 ====================
 

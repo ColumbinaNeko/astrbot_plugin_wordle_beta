@@ -32,6 +32,19 @@ def _pattern(guess: str, cand: str) -> tuple[int, ...]:
     return tuple(pat)
 
 
+def _validate_guess(
+    word: str,
+    guessed: list[str],
+    is_valid: Callable[[str], bool],
+) -> GuessResult | None:
+    """guess 前置校验：重复词 / 非法词直接返回对应结果，其余返回 None 放行。"""
+    if word in guessed:
+        return GuessResult.DUPLICATE
+    if not is_valid(word):
+        return GuessResult.ILLEGAL
+    return None
+
+
 def apply_hint_forced(game: "Wordle", hint: str) -> tuple[str, bool]:
     """半程援助：hint 全 '*' 且已猜次数过半(hint_ratio)时随机亮一字母，返回 (新hint, 是否触发)。"""
     if hint.replace("*", "") or len(game.guessed_words) / game.rows <= game.hint_ratio:
@@ -64,10 +77,8 @@ class Wordle:
         if word == self.word_lower:
             self.guessed_words.append(word)
             return GuessResult.WIN
-        if word in self.guessed_words:
-            return GuessResult.DUPLICATE
-        if not self.is_valid(word):
-            return GuessResult.ILLEGAL
+        if (err := _validate_guess(word, self.guessed_words, self.is_valid)) is not None:
+            return err
         self.guessed_words.append(word)
         if len(self.guessed_words) >= self.rows:
             return GuessResult.LOSS
@@ -95,14 +106,12 @@ class Absurdle:
         length: int,
         *,
         difficulty: str = "normal",
-        hint_ratio: float = 0.5,
         is_valid: Callable[[str], bool] = lambda _: True,
         meaning_of: Callable[[str], str] = lambda _: "",
     ):
         self.candidates = list(candidates)
         self.length = length
         self.difficulty = difficulty
-        self.hint_ratio = hint_ratio
         self.is_valid = is_valid
         self._meaning_of = meaning_of
         self.guessed_words: list[str] = []
@@ -112,10 +121,8 @@ class Absurdle:
     def guess(self, word: str) -> GuessResult | None:
         """提交猜测。候选集收束为 {猜测} 时返回 WIN，其余情况永不结束。"""
         word = word.lower()
-        if word in self.guessed_words:
-            return GuessResult.DUPLICATE
-        if not self.is_valid(word):
-            return GuessResult.ILLEGAL
+        if (err := _validate_guess(word, self.guessed_words, self.is_valid)) is not None:
+            return err
 
         buckets: dict[tuple[int, ...], list[str]] = {}
         for cand in self.candidates:
