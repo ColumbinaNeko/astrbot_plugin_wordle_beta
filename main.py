@@ -434,6 +434,7 @@ class WordlePlugin(Star):
 
     @filter.command("wordcloud", alias={"词云", "wc"})
     async def cmd_wordcloud(self, event: AstrMessageEvent):
+        """生成当前会话已猜测单词的词云。"""
         yield await _render_reply(
             event, generate_wordcloud, self._wordcloud_max_words,
             event.get_session_id(), text="☁️ Wordle 词云",
