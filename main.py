@@ -76,6 +76,39 @@ class GameSession:
     umo: str = ""
 
 
+def _get_daily_date_key(reset_hour: int) -> str:
+    tz = timezone(timedelta(hours=8))
+    now = datetime.now(tz)
+    if now.hour < reset_hour:
+        now = now - timedelta(days=1)
+    return now.strftime("%Y%m%d")
+
+
+def _is_timed_out(timeout: float, session: GameSession) -> bool:
+    return time.time() - session.start_ts > timeout
+
+
+def _create_image_component(img_data: bytes | BytesIO) -> Comp.Image:
+    """Wrap raw image bytes as an AstrBot Image component."""
+    if isinstance(img_data, BytesIO):
+        return Comp.Image.fromIO(img_data)
+    return Comp.Image.fromBytes(img_data)
+
+
+def _render_board_image(game: Wordle | Absurdle, is_daily: bool):
+    """按模式选样式渲染棋盘（Wordle / Absurdle 共用）。"""
+    style = DAILY_STYLE if is_daily else DEFAULT_STYLE
+    if isinstance(game, Absurdle):
+        return render_absurdle_board(game, style)
+    return render_wordle_board(game, style)
+
+
+def _render_hint_image(hint: str, is_daily: bool):
+    """按模式选样式渲染提示行。"""
+    style = DAILY_STYLE if is_daily else DEFAULT_STYLE
+    return render_hint(hint, style)
+
+
 class WordlePlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -147,8 +180,8 @@ class WordlePlugin(Star):
             umo=event.unified_msg_origin,
         )
 
-        image_comp = self._create_image_component(
-            await asyncio.to_thread(self._render_board_image, game, False)
+        image_comp = _create_image_component(
+            await asyncio.to_thread(_render_board_image, game, False)
         )
         yield event.chain_result(
             [
@@ -174,7 +207,7 @@ class WordlePlugin(Star):
                 yield event.plain_result("仅管理员可重置每日进度。")
                 return
             user_id = event.get_sender_id()
-            date_key = self._get_daily_date_key()
+            date_key = _get_daily_date_key(self._daily_reset_hour)
             if (user_id, date_key) in self._daily_used:
                 del self._daily_used[(user_id, date_key)]
                 yield event.plain_result("已重置你的每日词汇进度，可以重新挑战。")
@@ -184,7 +217,7 @@ class WordlePlugin(Star):
 
         user_id = event.get_sender_id()
         session_id = event.get_session_id()
-        date_key = self._get_daily_date_key()
+        date_key = _get_daily_date_key(self._daily_reset_hour)
 
         if (user_id, date_key) in self._daily_used:
             yesterday_word = self._daily_used[(user_id, date_key)]
@@ -219,8 +252,8 @@ class WordlePlugin(Star):
             daily_initiator=user_id,
         )
 
-        image_comp = self._create_image_component(
-            await asyncio.to_thread(self._render_board_image, game, True)
+        image_comp = _create_image_component(
+            await asyncio.to_thread(_render_board_image, game, True)
         )
         yield event.chain_result(
             [
@@ -279,8 +312,8 @@ class WordlePlugin(Star):
             umo=event.unified_msg_origin,
         )
 
-        image_comp = self._create_image_component(
-            await asyncio.to_thread(self._render_board_image, game, False)
+        image_comp = _create_image_component(
+            await asyncio.to_thread(_render_board_image, game, False)
         )
         yield event.chain_result(
             [
@@ -308,7 +341,7 @@ class WordlePlugin(Star):
         game = game_info.game
         is_absurdle = isinstance(game, Absurdle)
 
-        if not is_daily and self._is_timed_out(game_info):
+        if not is_daily and _is_timed_out(self._timeout,game_info):
             _, msg = await self._stop_game(session_id)
             yield event.plain_result(msg)
             return
@@ -336,8 +369,8 @@ class WordlePlugin(Star):
         if not is_daily:
             self._reset_timer(session_id)
 
-        image_comp = self._create_image_component(
-            await asyncio.to_thread(self._render_board_image, game, is_daily)
+        image_comp = _create_image_component(
+            await asyncio.to_thread(_render_board_image, game, is_daily)
         )
 
         if guess_result == GuessResult.WIN:
@@ -380,7 +413,7 @@ class WordlePlugin(Star):
             yield event.plain_result("还没有进行中的战局。")
             return
 
-        if not game_info.is_daily and self._is_timed_out(game_info):
+        if not game_info.is_daily and _is_timed_out(self._timeout,game_info):
             _, msg = await self._stop_game(session_id, timed_out=True)
             yield event.plain_result(msg)
             return
@@ -402,8 +435,8 @@ class WordlePlugin(Star):
                 )
             return
 
-        image_comp = self._create_image_component(
-            await asyncio.to_thread(self._render_hint_image, hint, game_info.is_daily)
+        image_comp = _create_image_component(
+            await asyncio.to_thread(_render_hint_image, hint, game_info.is_daily)
         )
         if is_absurdle:
             yield event.chain_result(
@@ -442,23 +475,13 @@ class WordlePlugin(Star):
         img_bytes = await asyncio.to_thread(
             generate_wordcloud, self._wordcloud_max_words, event.get_session_id()
         )
-        img_comp = self._create_image_component(img_bytes)
+        img_comp = _create_image_component(img_bytes)
         yield event.chain_result([img_comp, Comp.Plain("☁️ Wordle 词云")])
 
     # ==================== 内部辅助方法 ====================
 
     def _get_game(self, session_id: str) -> GameSession | None:
         return self._games.get(session_id)
-
-    def _get_daily_date_key(self) -> str:
-        tz = timezone(timedelta(hours=8))
-        now = datetime.now(tz)
-        if now.hour < self._daily_reset_hour:
-            now = now - timedelta(days=1)
-        return now.strftime("%Y%m%d")
-
-    def _is_timed_out(self, session: GameSession) -> bool:
-        return time.time() - session.start_ts > self._timeout
 
     def _end_daily_game(self, session_id: str, user_id: str) -> Wordle:
         info = self._games.pop(session_id)
@@ -470,7 +493,7 @@ class WordlePlugin(Star):
 
     def _purge_stale_daily(self) -> None:
         """清理 _daily_used 中非今天的过期条目，防止内存泄漏。"""
-        today = self._get_daily_date_key()
+        today = _get_daily_date_key(self._daily_reset_hour)
         stale = [k for k in self._daily_used if k[1] != today]
         for k in stale:
             del self._daily_used[k]
@@ -482,27 +505,6 @@ class WordlePlugin(Star):
             old_task.cancel()
         session.timer_task = asyncio.create_task(self._timeout_monitor(session_id))
         session.start_ts = time.time()
-
-    @staticmethod
-    def _create_image_component(img_data: bytes | BytesIO) -> Comp.Image:
-        """Wrap raw image bytes as an AstrBot Image component."""
-        if isinstance(img_data, BytesIO):
-            return Comp.Image.fromIO(img_data)
-        return Comp.Image.fromBytes(img_data)
-
-    @staticmethod
-    def _render_board_image(game: Wordle | Absurdle, is_daily: bool):
-        """按模式选样式渲染棋盘（Wordle / Absurdle 共用）。"""
-        style = DAILY_STYLE if is_daily else DEFAULT_STYLE
-        if isinstance(game, Absurdle):
-            return render_absurdle_board(game, style)
-        return render_wordle_board(game, style)
-
-    @staticmethod
-    def _render_hint_image(hint: str, is_daily: bool):
-        """按模式选样式渲染提示行。"""
-        style = DAILY_STYLE if is_daily else DEFAULT_STYLE
-        return render_hint(hint, style)
 
     async def _stop_game(
         self, session_id: str, timed_out: bool = False
