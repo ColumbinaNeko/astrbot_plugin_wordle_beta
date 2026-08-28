@@ -54,6 +54,7 @@ class PluginConfig(BaseModel):
         self.default_length = min(max(self.default_length, 3), self.max_length)
         return self
 
+
 HELP_TEXT = (
     "🎯 Wordle 指令帮助\n"
     "/wordle [-l 长度] [-d 词典]：开局\n"
@@ -91,6 +92,20 @@ def _get_daily_date_key(reset_hour: int) -> str:
 
 def _is_timed_out(timeout: float, session: GameSession) -> bool:
     return time.time() - session.start_ts > timeout
+
+
+def _log_proactive_result(task: asyncio.Task) -> None:
+    """后台主动发送结束后收尾：成功打 info，失败打 error 并保留堆栈。"""
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is None:
+        logger.info("Wordle 超时主动发送完成")
+    else:
+        logger.error(
+            "Wordle 超时主动发送失败",
+            exc_info=(type(exc), exc, exc.__traceback__),
+        )
 
 
 def _create_image_component(img_data: bytes | BytesIO) -> Comp.Image:
@@ -260,7 +275,11 @@ class WordlePlugin(Star):
         )
 
         yield await _render_reply(
-            event, render_board_image, game, True, text="📅 今日挑战开始！\n/g <单词> 猜词"
+            event,
+            render_board_image,
+            game,
+            True,
+            text="📅 今日挑战开始！\n/g <单词> 猜词",
         )
 
     @filter.command("absurdle", alias={"wd_a"})
@@ -286,9 +305,7 @@ class WordlePlugin(Star):
         if match_s := re.search(r"-s\s+([A-Za-z]+)", text, re.I):
             difficulty = match_s.group(1).lower()
             if difficulty not in ("easy", "normal", "hard"):
-                yield event.plain_result(
-                    "难度参数仅支持 easy / normal / hard。"
-                )
+                yield event.plain_result("难度参数仅支持 easy / normal / hard。")
                 return
 
         candidates = await asyncio.to_thread(words_of_length, None, length)
@@ -311,7 +328,10 @@ class WordlePlugin(Star):
         )
 
         yield await _render_reply(
-            event, render_board_image, game, False,
+            event,
+            render_board_image,
+            game,
+            False,
             text=f"♾️ Absurdle 对抗式开局！\n单词候选数：{len(candidates)} \n/g <单词> 开猜",
         )
 
@@ -321,16 +341,14 @@ class WordlePlugin(Star):
         session_id = event.get_session_id()
         game_info = self._get_game(session_id)
         if game_info is None:
-            yield event.plain_result(
-                "还没有进行中的战局～"
-            )
+            yield event.plain_result("还没有进行中的战局～")
             return
 
         is_daily = game_info.is_daily
         game = game_info.game
         is_absurdle = isinstance(game, Absurdle)
 
-        if not is_daily and _is_timed_out(self._timeout,game_info):
+        if not is_daily and _is_timed_out(self._timeout, game_info):
             _, msg = await self._stop_game(session_id, timed_out=True)
             yield event.plain_result(msg)
             return
@@ -342,9 +360,7 @@ class WordlePlugin(Star):
 
         word = parts[1].strip().lower()
         if len(word) != game.length:
-            yield event.plain_result(
-                f"单词长度应为 {game.length} 位，请再猜。"
-            )
+            yield event.plain_result(f"单词长度应为 {game.length} 位，请再猜。")
             return
 
         guess_result = game.guess(word)
@@ -378,7 +394,11 @@ class WordlePlugin(Star):
             yield _image_reply(event, img, f"❌ 很遗憾，这就是结局.\n{game.result}")
         elif isinstance(game, Absurdle):
             remaining = len(game.candidates)
-            yield _image_reply(event, img, f"✅ 已猜 {len(game.guessed_words)} 次\n候选数： {remaining}")
+            yield _image_reply(
+                event,
+                img,
+                f"✅ 已猜 {len(game.guessed_words)} 次\n候选数： {remaining}",
+            )
         else:
             remaining = game.rows - len(game.guessed_words)
             yield _image_reply(event, img, f"✅ 还剩 {remaining} 次机会")
@@ -392,7 +412,7 @@ class WordlePlugin(Star):
             yield event.plain_result("还没有进行中的战局。")
             return
 
-        if not game_info.is_daily and _is_timed_out(self._timeout,game_info):
+        if not game_info.is_daily and _is_timed_out(self._timeout, game_info):
             _, msg = await self._stop_game(session_id, timed_out=True)
             yield event.plain_result(msg)
             return
@@ -447,8 +467,11 @@ class WordlePlugin(Star):
     async def cmd_wordcloud(self, event: AstrMessageEvent):
         """生成当前会话已猜测单词的词云。"""
         yield await _render_reply(
-            event, generate_wordcloud, self._wordcloud_max_words,
-            event.get_session_id(), text="☁️ Wordle 词云",
+            event,
+            generate_wordcloud,
+            self._wordcloud_max_words,
+            event.get_session_id(),
+            text="☁️ Wordle 词云",
         )
 
     # ==================== 内部辅助方法 ====================
@@ -517,21 +540,7 @@ class WordlePlugin(Star):
         task = asyncio.create_task(
             self.context.send_message(umo, MessageChain([Comp.Plain(msg)]))
         )
-        task.add_done_callback(self._log_proactive_result)
-
-    @staticmethod
-    def _log_proactive_result(task: asyncio.Task) -> None:
-        """后台发送结束后统一收尾：成功打 info，失败打 error 并保留堆栈。"""
-        if task.cancelled():
-            return
-        exc = task.exception()
-        if exc is None:
-            logger.info("Wordle 超时主动发送完成")
-        else:
-            logger.error(
-                "Wordle 超时主动发送失败",
-                exc_info=(type(exc), exc, exc.__traceback__),
-            )
+        task.add_done_callback(_log_proactive_result)
 
     async def _timeout_monitor(self, session_id: str):
         """后台异步守候任务，监听单次猜测或新局的5分钟生命周期"""
@@ -550,7 +559,9 @@ class WordlePlugin(Star):
         except asyncio.CancelledError:
             pass
         except Exception as e:  # noqa: BLE001 - 后台守候任务的边界，任何异常都需记录而非崩溃
-            logger.error("Wordle 异步计时触发器异常", exc_info=(type(e), e, e.__traceback__))
+            logger.error(
+                "Wordle 异步计时触发器异常", exc_info=(type(e), e, e.__traceback__)
+            )
 
     async def terminate(self):
         """插件热卸载、生命周期终止前的终末异步任务清理"""
