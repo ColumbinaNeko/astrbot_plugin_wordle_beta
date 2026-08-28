@@ -510,15 +510,28 @@ class WordlePlugin(Star):
         return game, msg
 
     def _send_proactive(self, umo: str, msg: str) -> None:
-        """后台独立任务主动发送，绝不阻塞监控协程与主事件循环。"""
-        asyncio.create_task(self._send_proactive_async(umo, msg))
+        """后台独立任务主动发送，绝不阻塞监控协程与主事件循环。
 
-    async def _send_proactive_async(self, umo: str, msg: str) -> None:
-        try:
-            await self.context.send_message(umo, MessageChain([Comp.Plain(msg)]))
+        直接在任务完成后通过回调收尾，避免在大范围 except 中掩盖编程错误。
+        """
+        task = asyncio.create_task(
+            self.context.send_message(umo, MessageChain([Comp.Plain(msg)]))
+        )
+        task.add_done_callback(self._log_proactive_result)
+
+    @staticmethod
+    def _log_proactive_result(task: asyncio.Task) -> None:
+        """后台发送结束后统一收尾：成功打 info，失败打 error 并保留堆栈。"""
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is None:
             logger.info("Wordle 超时主动发送完成")
-        except Exception:
-            logger.exception("Wordle 超时主动发送失败")
+        else:
+            logger.error(
+                "Wordle 超时主动发送失败",
+                exc_info=(type(exc), exc, exc.__traceback__),
+            )
 
     async def _timeout_monitor(self, session_id: str):
         """后台异步守候任务，监听单次猜测或新局的5分钟生命周期"""
@@ -536,8 +549,8 @@ class WordlePlugin(Star):
 
         except asyncio.CancelledError:
             pass
-        except Exception as e:
-            logger.error(f"Wordle 异步计时触发器异常: {e}")
+        except Exception as e:  # noqa: BLE001 - 后台守候任务的边界，任何异常都需记录而非崩溃
+            logger.error("Wordle 异步计时触发器异常", exc_info=(type(e), e, e.__traceback__))
 
     async def terminate(self):
         """插件热卸载、生命周期终止前的终末异步任务清理"""
