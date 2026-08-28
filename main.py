@@ -27,20 +27,31 @@ from .wordcloud import generate_wordcloud, record_word
 
 
 class PluginConfig(BaseModel):
-    """插件配置的值域与交叉约束，一次解析替代多处手动钳制。"""
+    """插件配置的值域与交叉约束，一次解析替代多处手动钳制。
 
-    timeout: int = Field(300, ge=60, le=1800)
-    max_length: int = Field(8, ge=6, le=10)
-    default_length: int = Field(5, ge=3)  # 上限由 max_length 交叉钳制
+    webui 侧边滑条旁的输入框可能被手填成超范围值；若用硬性 ge/le 校验会在
+    加载时抛 ValidationError 致使插件起不来、配置也改不动。故全部改为钳制，
+    任何值都能加载，超界的自动夹回合理区间。
+    """
+
+    timeout: int = Field(300)
+    max_length: int = Field(8)
+    default_length: int = Field(5)
     default_dict: str = "CET4"
-    daily_reset_hour: int = Field(4, ge=0, le=23)
-    wordcloud_max_words: int = Field(50, ge=10, le=200)
-    hint_forced_ratio: float = Field(0.5, ge=0.0, le=1.0)
+    daily_reset_hour: int = Field(4)
+    wordcloud_max_words: int = Field(50)
+    hint_forced_ratio: float = Field(0.5)
 
     @model_validator(mode="after")
-    def _cap_default_length(self):
-        """default_length 不能超过 max_length，否则钳制到上限。"""
-        self.default_length = min(self.default_length, self.max_length)
+    def _clamp_ranges(self):
+        """把各项钳制到合理区间，避免非法手填值导致插件加载失败。"""
+        self.timeout = min(max(self.timeout, 5), 1800)
+        self.max_length = min(max(self.max_length, 6), 10)
+        self.daily_reset_hour = min(max(self.daily_reset_hour, 0), 23)
+        self.wordcloud_max_words = min(max(self.wordcloud_max_words, 10), 200)
+        self.hint_forced_ratio = min(max(self.hint_forced_ratio, 0.0), 1.0)
+        # default_length 不能超过 max_length，且不小于 3
+        self.default_length = min(max(self.default_length, 3), self.max_length)
         return self
 
 HELP_TEXT = (
@@ -320,7 +331,7 @@ class WordlePlugin(Star):
         is_absurdle = isinstance(game, Absurdle)
 
         if not is_daily and _is_timed_out(self._timeout,game_info):
-            _, msg = await self._stop_game(session_id)
+            _, msg = await self._stop_game(session_id, timed_out=True)
             yield event.plain_result(msg)
             return
 
@@ -498,6 +509,17 @@ class WordlePlugin(Star):
 
         return game, msg
 
+    def _send_proactive(self, umo: str, msg: str) -> None:
+        """后台独立任务主动发送，绝不阻塞监控协程与主事件循环。"""
+        asyncio.create_task(self._send_proactive_async(umo, msg))
+
+    async def _send_proactive_async(self, umo: str, msg: str) -> None:
+        try:
+            await self.context.send_message(umo, MessageChain([Comp.Plain(msg)]))
+            logger.info("Wordle 超时主动发送完成")
+        except Exception:
+            logger.exception("Wordle 超时主动发送失败")
+
     async def _timeout_monitor(self, session_id: str):
         """后台异步守候任务，监听单次猜测或新局的5分钟生命周期"""
         try:
@@ -510,7 +532,7 @@ class WordlePlugin(Star):
 
             game, msg = await self._stop_game(session_id, timed_out=True)
             if msg:
-                await self.context.send_message(umo, MessageChain([Comp.Plain(msg)]))
+                self._send_proactive(umo, msg)
 
         except asyncio.CancelledError:
             pass

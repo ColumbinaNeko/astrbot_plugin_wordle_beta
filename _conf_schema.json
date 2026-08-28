@@ -3,7 +3,7 @@
         "description": "普通局超时时间（秒）",
         "hint": "非每日模式下无操作自动结束的秒数",
         "type": "int",
-        "slider": {"min": 60, "max": 1800, "step": 60},
+        "slider": {"min": 5, "max": 1800, "step": 5},
         "default": 300
     },
     "default_length": {
