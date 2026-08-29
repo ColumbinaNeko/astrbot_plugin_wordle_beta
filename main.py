@@ -1,3 +1,5 @@
+"""AstrBot Wordle 插件：经典/对抗式猜词、每日挑战、超时管理与词云。"""
+
 import asyncio
 import random
 import re
@@ -73,6 +75,8 @@ GAME_IN_PROGRESS = "已有进行中的战局，请结束后再开局。"
 
 @dataclass
 class GameSession:
+    """单个会话的对局状态；普通局与每日挑战共用同一状态机。"""
+
     game: Wordle | Absurdle
     is_daily: bool = False
     date_key: str = ""
@@ -83,6 +87,7 @@ class GameSession:
 
 
 def _get_daily_date_key(reset_hour: int) -> str:
+    """当日日期键：北京时间(UTC+8)，未到 reset_hour 归入前一天，实现跨午夜分组。"""
     tz = timezone(timedelta(hours=8))
     now = datetime.now(tz)
     if now.hour < reset_hour:
@@ -91,6 +96,7 @@ def _get_daily_date_key(reset_hour: int) -> str:
 
 
 def _is_timed_out(timeout: float, session: GameSession) -> bool:
+    """距最近一次操作（start_ts）超过 timeout 秒即视为超时。"""
     return time.time() - session.start_ts > timeout
 
 
@@ -141,6 +147,8 @@ def _parse_length(text: str, max_len: int) -> tuple[int | None, str | None]:
 
 
 class WordlePlugin(Star):
+    """按会话保存对局、管理每日进度与后台超时/主动发送任务。"""
+
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
         self.config = config
@@ -220,11 +228,7 @@ class WordlePlugin(Star):
         text = event.message_str.strip()
 
         # /dailyword reset —— 管理员重置自己的每日进度
-        if (
-            re.match(r"dailyword\s+reset", text, re.I)
-            or re.match(r"今日词汇\s+reset", text, re.I)
-            or re.match(r"dw\s+reset", text, re.I)
-        ):
+        if re.match(r"\S+\s+reset", text, re.I):
             if not event.is_admin():
                 yield event.plain_result("仅管理员可重置每日进度。")
                 return
@@ -349,8 +353,8 @@ class WordlePlugin(Star):
         is_absurdle = isinstance(game, Absurdle)
 
         if not is_daily and _is_timed_out(self._timeout, game_info):
-            _, msg = await self._stop_game(session_id, timed_out=True)
-            yield event.plain_result(msg)
+            game = self._stop_game(session_id)
+            yield event.plain_result(self._build_result_msg(game, timed_out=True))
             return
 
         parts = event.message_str.strip().split(maxsplit=1)
@@ -381,16 +385,16 @@ class WordlePlugin(Star):
                 self._end_daily_game(session_id, event.get_sender_id())
             elif is_absurdle:
                 await asyncio.to_thread(record_word, game.guessed_words[-1], session_id)
-                await self._stop_game(session_id)
+                self._stop_game(session_id)
             else:
-                await self._stop_game(session_id)
+                self._stop_game(session_id)
             text = "🎉 卧槽！不愧是你~" if not is_absurdle else "🎉 你逼出了答案！"
             yield _image_reply(event, img, f"{text}\n{game.result}")
         elif guess_result == GuessResult.LOSS:
             if is_daily:
                 self._end_daily_game(session_id, event.get_sender_id())
             else:
-                await self._stop_game(session_id)
+                self._stop_game(session_id)
             yield _image_reply(event, img, f"❌ 很遗憾，这就是结局.\n{game.result}")
         elif isinstance(game, Absurdle):
             remaining = len(game.candidates)
@@ -413,8 +417,8 @@ class WordlePlugin(Star):
             return
 
         if not game_info.is_daily and _is_timed_out(self._timeout, game_info):
-            _, msg = await self._stop_game(session_id, timed_out=True)
-            yield event.plain_result(msg)
+            game = self._stop_game(session_id)
+            yield event.plain_result(self._build_result_msg(game, timed_out=True))
             return
 
         game = game_info.game
@@ -460,8 +464,10 @@ class WordlePlugin(Star):
             yield event.plain_result(f"今日词汇挑战已被管理员强制结束。\n{game.result}")
             return
 
-        _, msg = await self._stop_game(session_id)
-        yield event.plain_result(f"游戏已被管理员结束。\n{msg}")
+        game = self._stop_game(session_id)
+        yield event.plain_result(
+            f"游戏已被管理员结束。\n{self._build_result_msg(game)}"
+        )
 
     @filter.command("wordcloud", alias={"词云", "wc"})
     async def cmd_wordcloud(self, event: AstrMessageEvent):
@@ -480,6 +486,7 @@ class WordlePlugin(Star):
         return self._games.get(session_id)
 
     def _end_daily_game(self, session_id: str, user_id: str) -> Wordle:
+        """结束每日挑战：登记该用户今日已挑战，并顺带清理过期记录。"""
         info = self._games.pop(session_id)
         if not isinstance(info.game, Wordle):
             raise TypeError("每日挑战的游戏不是 Wordle 实例")
@@ -495,6 +502,7 @@ class WordlePlugin(Star):
             del self._daily_used[k]
 
     def _reset_timer(self, session_id: str) -> None:
+        """每猜一次刷新超时：取消旧守候任务并重建，避免旧任务误触发。"""
         session = self._games[session_id]
         old_task = session.timer_task
         if old_task is not None and not old_task.done():
@@ -502,12 +510,10 @@ class WordlePlugin(Star):
         session.timer_task = asyncio.create_task(self._timeout_monitor(session_id))
         session.start_ts = time.time()
 
-    async def _stop_game(
-        self, session_id: str, timed_out: bool = False
-    ) -> tuple[Wordle | Absurdle | None, str]:
-        """安全终止指定会话的游戏，同步注销其关联的全局超时计时任务"""
+    def _stop_game(self, session_id: str) -> Wordle | Absurdle | None:
+        """安全终止指定会话的游戏，并同步注销其关联的计时任务。"""
         if session_id not in self._games:
-            return None, ""
+            return None
 
         game_info = self._games.pop(session_id)
         game = game_info.game
@@ -516,6 +522,14 @@ class WordlePlugin(Star):
         if timer_task is not None:
             timer_task.cancel()
 
+        return game
+
+    def _build_result_msg(
+        self, game: Wordle | Absurdle | None, timed_out: bool = False
+    ) -> str:
+        """结算文案：超时/强停时按游戏类型附加已猜信息或谜底。"""
+        if game is None:
+            return ""
         msg = (
             f"⏳ 猜单词超时（{self._timeout} 秒无操作），游戏结束。"
             if timed_out
@@ -529,8 +543,7 @@ class WordlePlugin(Star):
                     msg += f"\n（其中一个可能答案：{example} · {meaning_of(example) or '(?)'}）"
         elif game.guessed_words:
             msg += f"\n{game.result}"
-
-        return game, msg
+        return msg
 
     def _send_proactive(self, umo: str, msg: str) -> None:
         """后台独立任务主动发送，绝不阻塞监控协程与主事件循环。
@@ -552,9 +565,9 @@ class WordlePlugin(Star):
             game_info = self._games[session_id]
             umo = game_info.umo
 
-            game, msg = await self._stop_game(session_id, timed_out=True)
-            if msg:
-                self._send_proactive(umo, msg)
+            game = self._stop_game(session_id)
+            if game is not None:
+                self._send_proactive(umo, self._build_result_msg(game, timed_out=True))
 
         except asyncio.CancelledError:
             pass

@@ -1,3 +1,5 @@
+"""Wordle 数据层：内建/自定义词典、合法性校验、随机取词与字体/图片存取。"""
+
 import json
 import sqlite3
 from io import BytesIO
@@ -11,11 +13,12 @@ from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
 
 data_dir = Path(__file__).resolve().parent / "resources"
 fonts_dir = data_dir / "fonts"
-words_dir = data_dir / "words"
-_DB_PATH = words_dir / "wordle.db"
+words_dir = data_dir / "words"  # 内建词典打包资源
+_DB_PATH = words_dir / "wordle.db"  # 内建词典落库文件
 
 
 def _get_data_dir() -> Path:
+    """用户插件数据根目录（自定义词典、统计、词云都落在这里）。"""
     return Path(get_astrbot_plugin_data_path()) / "wordle_data"
 
 
@@ -34,6 +37,7 @@ def _get_spell() -> SpellChecker:
 
 
 def _init_db(conn: sqlite3.Connection) -> None:
+    """内建与自定义两张词表及其长度索引（幂等建表）。"""
     conn.execute(
         "CREATE TABLE IF NOT EXISTS words (dict_name TEXT NOT NULL, word TEXT NOT NULL, meaning TEXT, length INTEGER NOT NULL)"
     )
@@ -53,6 +57,8 @@ class CustomDictEntry(BaseModel):
 
 
 def _sync_custom_dicts(conn: sqlite3.Connection) -> None:
+    """把磁盘上 custom_dict/*.json 同步进 custom_words 表：
+    磁盘新增的插入，磁盘已删除的从表里移除；仅在模块加载时调用一次。"""
     existing = {
         r[0] for r in conn.execute("SELECT DISTINCT dict_name FROM custom_words")
     }
@@ -90,12 +96,14 @@ def _get_conn() -> sqlite3.Connection:
 
 
 def _get_conn_with_sync() -> sqlite3.Connection:
+    """带自定义词典同步的连接；仅用于加载词典清单这类低频场景。"""
     conn = _get_conn()
     _sync_custom_dicts(conn)
     return conn
 
 
 def _get_dic_list() -> list[str]:
+    """查内建与自定义表里出现过的全部词典名（去重排序）。"""
     with _get_conn_with_sync() as conn:
         rows = conn.execute(
             "SELECT DISTINCT dict_name FROM words "
@@ -117,10 +125,12 @@ def get_dic_list() -> list[str]:
 
 
 def legal_word(word: str) -> bool:
+    """拼写检查器判定是否为合法英文单词。"""
     return not _get_spell().unknown((word,))
 
 
 def random_word(dic_name: str = "CET4", word_length: int = 5) -> tuple[str, str]:
+    """按词典+长度随机取一个单词：内建 words 表优先，未命中回退到 custom_words。"""
     with _get_conn() as conn:
         for table in ("words", "custom_words"):
             row = conn.execute(
@@ -133,6 +143,7 @@ def random_word(dic_name: str = "CET4", word_length: int = 5) -> tuple[str, str]
 
 
 def save_png(img: Image.Image) -> BytesIO:
+    """PIL 图像转 RGBA PNG 字节流。"""
     img = img.convert("RGBA")
     output = BytesIO()
     img.save(output, format="png")
@@ -194,6 +205,7 @@ def random_word_all(min_len: int = 3, max_len: int = 8) -> tuple[str, str]:
 
 
 def load_font(name: str, size: int) -> ImageFont.FreeTypeFont:
+    """从打包字体目录加载 TTF 字体。"""
     font_path = fonts_dir / name
     return ImageFont.truetype(str(font_path), size, encoding="utf-8")
 

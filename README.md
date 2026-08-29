@@ -2,7 +2,7 @@
 
 AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑战和词云统计。
 
-![玩法示例](example.jpg)
+![玩法示例](https://raw.githubusercontent.com/ColumbinaNeko/astrbot_plugin_wordle_beta/master/example.jpg)
 
 ## 玩法
 
@@ -32,19 +32,29 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
 
 ## 指令列表
 
-| 指令            | 别名          | 说明                                  | 示例                                    |
-|---------------|-------------|-------------------------------------|---------------------------------------|
-| `/wordle`     | `猜词` `wd`   | 开启一局，支持 `-l` 长度、`-d` 词典；`help` 输出帮助 | `/wordle -l 6 -d CET4`、`/wordle help` |
-| `/absurdle`   | `wd_a`      | 对抗式无限猜词，支持 `-l` 长度、`-s` 难度          | `/absurdle -l 5 -s hard`              |
-| `/dailyword`  | `今日词汇` `dw` | 每日挑战，每用户每天一次；`reset`（管理员）重置         | `/dailyword`、`/dailyword reset`       |
-| `/guess <单词>` | `g`         | 提交猜测                                | `/guess apple`                        |
-| `/hint`       | —           | 获取棋盘提示                              | —                                     |
-| `/stop_game`  | —           | （管理员）强制结束游戏                         | —                                     |
-| `/wordcloud`  | `词云` `wc`   | 生成历史猜测的词云图                          | `/wordcloud`                          |
+参数可组合使用，如 `/wordle -l 6 -d TOEFL`。
+
+
+| 主指令            | 别名      | 子指令/参数    | 说明            | 例子                  |
+|----------------|---------|-----------|---------------|---------------------|
+| `/wordle`      | 猜词、wd   | （无）       | 快速来一局         | `/wordle`           |
+|                |         | `-l <长度>` | 可选，默认 5       | `/wordle -l 6`      |
+|                |         | `-d <词典>` | 可选，默认`CET4`   | `/wordle -d TOEFL`  |
+| `/wordle help` | —       | —         | （独立）输出帮助      | `/wordle help`      |
+| `/absurdle`    | wd_a    | （无）       | 对抗式无限猜词       | `/absurdle`         |
+|                |         | `-l <长度>` | 可选，默认 5       | `/absurdle -l 6`    |
+|                |         | `-s <难度>` | 可选，默认`normal` | `/absurdle -s hard` |
+| `/dailyword`   | 今日词汇、dw | （无）       | 每日挑战，每人每天一次   | `/dailyword`        |
+|                |         | `reset`   | （管理）重置今日进度    | `/dailyword reset`  |
+| `/guess`       | g       | `<单词>`    | 提交猜测          | `/guess apple`      |
+| `/hint`        | —       | —         | 获取棋盘提示        | `/hint`             |
+| `/stop_game`   | —       | —         | （管理）强制结束      | `/stop_game`        |
+| `/wordcloud`   | 词云、wc   | —         | 生成词云图         | `/wordcloud`        |
 
 ## 配置
 
 插件通过 `_conf_schema.json` 声明配置项，可在 AstrBot 管理面板可视化调整：
+
 
 | 配置项                   | 类型     | 默认值  | 说明              |
 |-----------------------|--------|------|-----------------|

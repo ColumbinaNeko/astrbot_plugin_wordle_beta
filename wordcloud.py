@@ -1,3 +1,5 @@
+"""Wordle 词云：按会话统计猜过的词频，生成透明底 PNG。"""
+
 import json
 import threading
 from io import BytesIO
@@ -12,6 +14,7 @@ from .data_source import _get_data_dir, fonts_dir
 _FONT_PATH = str(fonts_dir / "KarnakPro-Bold.ttf")
 _MASK_PATH = Path(__file__).parent / "resources" / "twitter_logo.png"
 
+# 词云配色池（取词时从其中选色）
 _COLORS = [
     (134, 163, 115),
     (198, 182, 109),
@@ -44,6 +47,7 @@ def _load_stats() -> dict[str, dict[str, int]]:
 
 
 def _load_mask() -> np.ndarray | None:
+    """载入遮罩：不透明白色区(alpha>127)可写字区置0，透明区置255。"""
     if not _MASK_PATH.exists():
         return None
     img = Image.open(_MASK_PATH).convert("RGBA")
@@ -80,6 +84,7 @@ def record_word(word: str, session_id: str) -> None:
 
 
 def generate_wordcloud(max_words: int = 50, session_id: str = "global") -> BytesIO:
+    """按会话词频生成词云 PNG；无语料时返回占位图。"""
     stats = _load_stats().get(session_id, {})
     if not stats:
         return _empty()
@@ -106,6 +111,7 @@ def generate_wordcloud(max_words: int = 50, session_id: str = "global") -> Bytes
 
 
 def _empty() -> BytesIO:
+    """无语料时的占位词云图。"""
     wc = WordCloud(
         width=800,
         height=200,

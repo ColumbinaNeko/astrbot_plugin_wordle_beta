@@ -11,6 +11,8 @@ from .engine import Absurdle, Wordle, _pattern
 
 @dataclass(frozen=True)
 class BoardStyle:
+    """棋盘渲染的尺寸/字体/配色等全部样式参数，可整块替换。"""
+
     block_size: tuple[int, int] = (40, 40)
     block_padding: tuple[int, int] = (10, 10)
     padding: tuple[int, int] = (20, 20)
@@ -33,6 +35,7 @@ DAILY_STYLE = BoardStyle(
     exist_color=(232, 115, 74),
 )
 
+# 字体按 (font_name, font_size) 缓存，避免重复加载
 _fonts: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
 
 

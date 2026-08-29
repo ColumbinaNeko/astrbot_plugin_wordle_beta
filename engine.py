@@ -9,6 +9,8 @@ from enum import Enum
 
 
 class GuessResult(Enum):
+    """单次猜测的结果类型：命中/超次/重复/非法。"""
+
     WIN = 0  # 猜出正确单词
     LOSS = 1  # 达到最大可猜次数，未猜出
     DUPLICATE = 2  # 单词重复
@@ -54,25 +56,29 @@ def apply_hint_forced(game: "Wordle", hint: str) -> tuple[str, bool]:
 
 
 class Wordle:
+    """经典模式：预置答案与释义，有限次数内猜中即胜。"""
+
     def __init__(
         self,
         word: str,
         meaning: str,
         *,
-        hint_ratio: float = 0.5,
+        hint_ratio: float = 0.5,  # 已猜过半程时可触发半程援助
         is_valid: Callable[[str], bool] = lambda _: True,
     ):
         self.word = word
         self.meaning = meaning
         self.word_lower = word.lower()
         self.length = len(word)
-        self.rows = self.length + 1
+        self.rows = self.length + 1  # 可猜总次数 = 词长 + 1
         self.hint_ratio = hint_ratio
         self.is_valid = is_valid
         self.guessed_words: list[str] = []
         self.result = f"『单词』：{self.word}\n『释义』：{self.meaning or '(?)'}"
 
     def guess(self, word: str) -> GuessResult | None:
+        """提交猜测（大小写不敏感）：猜中即 WIN，重复/非法词返回对应错误，
+        到最大次数返回 LOSS，其余返回 None 表示继续。"""
         word = word.lower()
         if word == self.word_lower:
             self.guessed_words.append(word)
@@ -109,6 +115,7 @@ class Absurdle:
         is_valid: Callable[[str], bool] = lambda _: True,
         meaning_of: Callable[[str], str] = lambda _: "",
     ):
+        """candidates 为剩余候选池；每次 guess 后按反馈模式收束为对应子集。"""
         self.candidates = list(candidates)
         self.length = length
         self.difficulty = difficulty
