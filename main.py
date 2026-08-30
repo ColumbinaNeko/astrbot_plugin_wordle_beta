@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 import astrbot.api.message_components as Comp
 from astrbot.api import AstrBotConfig, logger
@@ -27,13 +27,22 @@ from .engine import Absurdle, GuessResult, Wordle, apply_hint_forced
 from .render import render_board_image, render_hint_image
 from .wordcloud import generate_wordcloud, record_word
 
+_RANGES: dict[str, tuple[float, float]] = {
+    "timeout": (5, 1800),
+    "max_length": (6, 10),
+    "daily_reset_hour": (0, 23),
+    "wordcloud_max_words": (10, 200),
+    "hint_forced_ratio": (0.0, 1.0),
+}
+
 
 class PluginConfig(BaseModel):
     """插件配置的值域与交叉约束，一次解析替代多处手动钳制。
 
     webui 侧边滑条旁的输入框可能被手填成超范围值；若用硬性 ge/le 校验会在
-    加载时抛 ValidationError 致使插件起不来、配置也改不动。故全部改为钳制，
-    任何值都能加载，超界的自动夹回合理区间。
+    加载时抛 ValidationError 致使插件起不来、配置也改不动。故改为钳制：
+    before 阶段逐字段夹回合理区间（越界记 warning），after 阶段处理
+    default_length 与 max_length 的交叉依赖。任何数值都能加载，超界自动归位。
     """
 
     timeout: int = Field(300)
@@ -44,16 +53,45 @@ class PluginConfig(BaseModel):
     wordcloud_max_words: int = Field(50)
     hint_forced_ratio: float = Field(0.5)
 
+    @field_validator(*_RANGES, mode="before")
+    @classmethod
+    def _clamp_field(cls, v, info):
+        """单字段范围钳制：越界记 warning 并修正；非数值交回 pydantic 报错。
+
+        注意用解析后的 num 判断越界，而非 clamped != v——原始值可能是 str，
+        直接和 int 比较会误判（如 "300" 会被当成被改过）。
+        """
+        lo, hi = _RANGES[info.field_name]
+        is_int = cls.model_fields[info.field_name].annotation is int
+        try:
+            num = float(v)
+        except (TypeError, ValueError):
+            return v  # 类型救不了，交由 pydantic 报错，不越权
+        num = min(max(num, lo), hi)
+        clamped = int(num) if is_int else num
+        if float(v) < lo or float(v) > hi:
+            logger.warning(
+                "Wordle 配置 %s=%s 超出合理范围 %s~%s，已修正为 %s",
+                info.field_name,
+                v,
+                lo,
+                hi,
+                clamped,
+            )
+        return clamped
+
     @model_validator(mode="after")
-    def _clamp_ranges(self):
-        """把各项钳制到合理区间，避免非法手填值导致插件加载失败。"""
-        self.timeout = min(max(self.timeout, 5), 1800)
-        self.max_length = min(max(self.max_length, 6), 10)
-        self.daily_reset_hour = min(max(self.daily_reset_hour, 0), 23)
-        self.wordcloud_max_words = min(max(self.wordcloud_max_words, 10), 200)
-        self.hint_forced_ratio = min(max(self.hint_forced_ratio, 0.0), 1.0)
-        # default_length 不能超过 max_length，且不小于 3
-        self.default_length = min(max(self.default_length, 3), self.max_length)
+    def _clamp_after(self):
+        """真正的交叉约束：default_length 依赖 max_length（此时两者均已钳好）。"""
+        if not (3 <= self.default_length <= self.max_length):
+            old = self.default_length
+            self.default_length = min(max(self.default_length, 3), self.max_length)
+            logger.warning(
+                "Wordle 配置 default_length=%s 与 max_length=%s 交叉冲突，已修正为 %s",
+                old,
+                self.max_length,
+                self.default_length,
+            )
         return self
 
 
@@ -153,6 +191,7 @@ class WordlePlugin(Star):
         super().__init__(context)
         self.config = config
         cfg = PluginConfig.model_validate(dict(config))
+        self._auto_fix_config(config, cfg)
         self._timeout = cfg.timeout
         self._max_length = cfg.max_length
         self._default_length = cfg.default_length
@@ -481,6 +520,30 @@ class WordlePlugin(Star):
         )
 
     # ==================== 内部辅助方法 ====================
+
+    @staticmethod
+    def _auto_fix_config(config: AstrBotConfig, cfg: PluginConfig) -> None:
+        """把因钳制被改过的字段写回配置文件，让磁盘值变干净。
+
+        仅当实际发生修正才落盘并记 info，保证幂等——下次加载若值已合规则不会
+        再次触发（warning 也随之停止）。写回用 AstrBotConfig.save_config，
+        走 AstrBot 官方配置持久化（临时文件 + os.replace），不绕过框架。
+        """
+        fixed: dict[str, int | float] = {}
+        for key in _RANGES:
+            raw = config.get(key)
+            if raw is not None and getattr(cfg, key) != raw:
+                fixed[key] = getattr(cfg, key)
+        raw_default = config.get("default_length")
+        if raw_default is not None and cfg.default_length != raw_default:
+            fixed["default_length"] = cfg.default_length
+        if not fixed:
+            return
+        config.save_config(replace_config=fixed)
+        logger.info(
+            "Wordle 插件配置自动修正并写回：%s（原值越界或交叉冲突）",
+            fixed,
+        )
 
     def _get_game(self, session_id: str) -> GameSession | None:
         return self._games.get(session_id)
