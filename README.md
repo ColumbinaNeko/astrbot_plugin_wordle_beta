@@ -65,6 +65,7 @@ AstrBot 群聊多人 Wordle 插件，支持彩色图片棋盘反馈、每日挑�
 | `daily_reset_hour`    | int    | 4    | 每日挑战重置时间（UTC+8） |
 | `wordcloud_max_words` | int    | 50   | 词云最大单词数         |
 | `hint_forced_ratio`   | float  | 0.5  | 半程援助触发阈值        |
+| `color_scheme`        | object | 内置三套 | 三模式配色（正确/包含/错误） |
 
 ## 依赖
 
