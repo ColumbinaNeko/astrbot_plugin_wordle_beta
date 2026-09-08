@@ -1,8 +1,12 @@
-"""插件配置的值域与交叉约束：范围钳制 + 越界日志。"""
+"""插件配置的值域与交叉约束。"""
+
+import copy
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from astrbot.api import logger
+
+from .render import DEFAULT_COLOR_SCHEME
 
 _RANGES: dict[str, tuple[float, float]] = {
     "timeout": (5, 1800),
@@ -14,15 +18,7 @@ _RANGES: dict[str, tuple[float, float]] = {
 
 
 class PluginConfig(BaseModel):
-    """插件配置的值域与交叉约束，一次解析替代多处手动钳制。
-
-    webui 侧边滑条旁的输入框可能被手填成超范围值；若用硬性 ge/le 校验会在
-    加载时抛 ValidationError 致使插件起不来、配置也改不动。故改为钳制：
-    before 阶段逐字段夹回合理区间（越界记 warning），after 阶段处理
-    default_length 与 max_length 的交叉依赖。
-    范围越界的数值总能加载并被钳回；但类型错误（如非数字）仍会由 pydantic
-    抛 ValidationError，可能导致插件加载失败。
-    """
+    """插件配置的值域与交叉约束（钳制而非校验，避免越界值致插件加载失败）。"""
 
     timeout: int = Field(300)
     max_length: int = Field(8)
@@ -31,15 +27,20 @@ class PluginConfig(BaseModel):
     daily_reset_hour: int = Field(4)
     wordcloud_max_words: int = Field(50)
     hint_forced_ratio: float = Field(0.5)
+    color_scheme: dict = Field(default_factory=lambda: copy.deepcopy(DEFAULT_COLOR_SCHEME))
+
+    @field_validator("color_scheme", mode="before")
+    @classmethod
+    def _color_scheme_default(cls, v):
+        """非 dict（webui 误存字符串等）则回退默认，缺键合并交给 render.build_style。"""
+        if not isinstance(v, dict):
+            return copy.deepcopy(DEFAULT_COLOR_SCHEME)
+        return v
 
     @field_validator(*_RANGES, mode="before")
     @classmethod
     def _clamp_field(cls, v, info):
-        """单字段范围钳制：越界记 warning 并修正；非数值交回 pydantic 报错。
-
-        注意用解析后的 num 判断越界，而非 clamped != v——原始值可能是 str，
-        直接和 int 比较会误判（如 "300" 会被当成被改过）。
-        """
+        """单字段范围钳制：越界记 warning 并修正；非数值交回 pydantic 报错。"""
         lo, hi = _RANGES[info.field_name]
         is_int = cls.model_fields[info.field_name].annotation is int
         try:

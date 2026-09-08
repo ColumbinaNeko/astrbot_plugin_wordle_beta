@@ -46,5 +46,27 @@
         "type": "float",
         "slider": {"min": 0.1, "max": 1.0, "step": 0.1},
         "default": 0.5
+    },
+    "color_scheme": {
+        "description": "配色方案",
+        "hint": "三种模式各一行三个颜色（空格分隔）：正确 包含 错误。边框随错误色，背景/文字锁定默认白",
+        "type": "object",
+        "items": {
+            "normal": {
+                "description": "常规模式（正确 包含 错误）",
+                "type": "string",
+                "default": "#86A373 #C6B66D #7B7B7C"
+            },
+            "daily": {
+                "description": "每日模式（正确 包含 错误）",
+                "type": "string",
+                "default": "#3DA5A0 #E8734A #7B7B7C"
+            },
+            "absurdle": {
+                "description": "Absurdle 模式（正确 包含 错误）",
+                "type": "string",
+                "default": "#6D54BE #E8A34A #646464"
+            }
+        }
     }
 }

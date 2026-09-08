@@ -1,4 +1,4 @@
-"""Wordle 数据层：内建/自定义词典、合法性校验、随机取词与字体/图片存取。"""
+"""Wordle 数据层：词典、校验与取词。"""
 
 import json
 import sqlite3
@@ -28,7 +28,7 @@ _spell: SpellChecker | None = None
 
 
 def _get_spell() -> SpellChecker:
-    """Lazily load the spell checker dictionary on first legal check."""
+    """惰性加载拼写检查词典，首次合法性校验时初始化。"""
     global _spell
     if _spell is None:
         _spell = SpellChecker()
@@ -57,8 +57,7 @@ class CustomDictEntry(BaseModel):
 
 
 def _sync_custom_dicts(conn: sqlite3.Connection) -> None:
-    """把磁盘上 custom_dict/*.json 同步进 custom_words 表：
-    磁盘新增的插入，磁盘已删除的从表里移除；仅在模块加载时调用一次。"""
+    """把 custom_dict/*.json 同步进 custom_words 表；磁盘增删即表增删，仅模块加载时调用一次。"""
     existing = {
         r[0] for r in conn.execute("SELECT DISTINCT dict_name FROM custom_words")
     }
@@ -84,11 +83,7 @@ def _sync_custom_dicts(conn: sqlite3.Connection) -> None:
 
 
 def _get_conn() -> sqlite3.Connection:
-    """轻量连接：仅建库，不同步自定义词典。
-
-    自定义词典的同步只在模块加载（_get_dic_list）时执行一次，
-    避免每次开局都全量扫描磁盘目录、解析 JSON。
-    """
+    """轻量连接：仅建库，不同步自定义词典（同步只在模块加载时执行一次）。"""
     conn = sqlite3.connect(str(_DB_PATH))
     conn.row_factory = sqlite3.Row
     _init_db(conn)
@@ -186,10 +181,7 @@ def meaning_of(word: str) -> str:
 
 
 def random_word_all(min_len: int = 3, max_len: int = 8) -> tuple[str, str]:
-    """从所有词典中随机选取一个长度在 [min_len, max_len] 区间的单词。
-
-    跨词典按小写去重后再抽样，避免同一单词在多个词典中重复出现导致被抽中概率偏高。
-    """
+    """从所有词典随机选一个长度在 [min_len, max_len] 的单词（跨词典小写去重抽样）。"""
     with _get_conn() as conn:
         row = conn.execute(
             "SELECT word, meaning FROM ("

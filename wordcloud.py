@@ -1,4 +1,4 @@
-"""Wordle 词云：按会话统计猜过的词频，生成透明底 PNG。"""
+"""Wordle 词云：按会话统计词频生成 PNG。"""
 
 import json
 import threading
@@ -57,7 +57,6 @@ def _load_mask() -> np.ndarray | None:
 
 
 def _color_func(_word, font_size, position, random_state=None, **__):
-    _ = _word, font_size, position
     if random_state is None:
         import random
 

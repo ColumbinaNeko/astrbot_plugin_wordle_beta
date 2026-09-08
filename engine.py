@@ -1,7 +1,4 @@
-"""Wordle 猜词引擎：纯逻辑，零第三方依赖。
-
-不 import 本包任何模块、不 import PIL；校验与释义通过构造参数注入。
-"""
+"""Wordle 猜词引擎：纯逻辑，零第三方依赖。"""
 
 import random
 from collections.abc import Callable
@@ -77,8 +74,7 @@ class Wordle:
         self.result = f"『单词』：{self.word}\n『释义』：{self.meaning or '(?)'}"
 
     def guess(self, word: str) -> GuessResult | None:
-        """提交猜测（大小写不敏感）：猜中即 WIN，重复/非法词返回对应错误，
-        到最大次数返回 LOSS，其余返回 None 表示继续。"""
+        """提交猜测（大小写不敏感）：猜中 WIN，重复/非法返回对应错误，到次数上限 LOSS，其余 None。"""
         word = word.lower()
         if word == self.word_lower:
             self.guessed_words.append(word)
@@ -101,10 +97,7 @@ class Wordle:
 
 
 class Absurdle:
-    """对抗式无限猜词：不预设答案，每猜一次保留对玩家最不利的候选子集。
-
-    不限制猜测次数；难度影响选桶策略（见 _pick_bucket）。
-    """
+    """对抗式无限猜词：不预设答案，逐猜保留对玩家最不利的候选子集，不限猜测次数。"""
 
     def __init__(
         self,
